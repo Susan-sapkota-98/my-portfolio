@@ -6,6 +6,7 @@ import Navbar from "../components/Navbar";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Analytics } from "@vercel/analytics/react";
 import { GoogleAnalytics } from "@next/third-parties/google";
+import SusanAIWidget from "@/components/ai-widget";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -82,7 +83,10 @@ export default function RootLayout({
           <div className="relative w-full flex items-center justify-center">
             <Navbar />
           </div>
+
           {children}
+
+          <SusanAIWidget />
         </ThemeProvider>
         <Analytics />
         <GoogleAnalytics gaId="G-4JQT15HHYB" />
