@@ -1,8 +1,5 @@
 # Projects
 
-This document contains information about the projects
-Susan Sapkota has worked on.
-
 ## 1. Nepali Whisper ASR
 
 Project Name: Nepali Speech Recognition with Whisper

@@ -1,0 +1,87 @@
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from app.vector_store import search_similar_chunks
+from app.answer_generator import generate_answer
+
+
+app = FastAPI(
+    title="Susan AI API",
+    description="Personal AI assistant for Susan Sapkota's portfolio.",
+    version="1.0.0"
+)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000"
+    ],
+    allow_credentials=True,
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"]
+)
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(
+        min_length=1,
+        max_length=1000
+    )
+
+
+class Source(BaseModel):
+    file: str
+    section: str
+
+
+class ChatResponse(BaseModel):
+    answer: str
+    sources: list[Source]
+
+
+@app.get("/health")
+def health_check():
+    return {
+        "status": "ok",
+        "message": "Susan AI API is running."
+    }
+
+
+@app.post("/chat", response_model=ChatResponse)
+def chat(request: ChatRequest):
+    question = request.question.strip()
+
+    if not question:
+        raise HTTPException(
+            status_code=422,
+            detail="Question cannot be empty."
+        )
+
+    try:
+        retrieved_chunks = search_similar_chunks(
+            question,
+            top_k=3,
+            min_score=0.4
+        )
+
+        result = generate_answer(
+            question,
+            retrieved_chunks
+        )
+
+        return result
+
+    except FileNotFoundError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The knowledge base is not available."
+        ) from error
+
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The AI service is not configured correctly."
+        ) from error
