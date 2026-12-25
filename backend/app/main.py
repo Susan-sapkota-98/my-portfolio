@@ -1,10 +1,14 @@
+from typing import Literal
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from app.vector_store import search_similar_chunks
-from app.answer_generator import generate_answer
-
+from app.answer_generator import (
+    generate_answer,
+    rewrite_question
+)
 
 app = FastAPI(
     title="Susan AI API",
@@ -25,12 +29,17 @@ app.add_middleware(
 )
 
 
-class ChatRequest(BaseModel):
-    question: str = Field(
-        min_length=1,
-        max_length=1000
-    )
+class HistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
 
+
+class ChatRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    history: list[HistoryMessage] = Field(
+        default_factory=list,
+        max_length=8
+    )
 
 class Source(BaseModel):
     file: str
@@ -60,16 +69,27 @@ def chat(request: ChatRequest):
             detail="Question cannot be empty."
         )
 
+    history = [
+        message.model_dump()
+        for message in request.history[-6:]
+    ]
+
     try:
-        retrieved_chunks = search_similar_chunks(
+        search_query = rewrite_question(
             question,
+            history
+        )
+
+        retrieved_chunks = search_similar_chunks(
+            search_query,
             top_k=3,
             min_score=0.4
         )
 
         result = generate_answer(
             question,
-            retrieved_chunks
+            retrieved_chunks,
+            history
         )
 
         return result

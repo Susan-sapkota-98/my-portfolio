@@ -1,3 +1,4 @@
+
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
@@ -7,10 +8,12 @@ import {
   Send,
   Sparkles,
   LoaderCircle,
+  Trash2,
 } from "lucide-react";
 
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+
 type Source = {
   file: string;
   section: string;
@@ -31,20 +34,86 @@ const API_URL =
   process.env.NEXT_PUBLIC_SUSAN_AI_API_URL ||
   "http://127.0.0.1:8000";
 
+const STORAGE_KEY = "susan-ai-chat-history";
+
 const suggestedQuestions = [
   "Who is Susan Sapkota?",
   "What are his technical skills?",
   "Tell me about his AI projects.",
 ];
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isSource(value: unknown): value is Source {
+  return (
+    isRecord(value) &&
+    typeof value.file === "string" &&
+    typeof value.section === "string"
+  );
+}
+
+function isChatMessage(value: unknown): value is ChatMessage {
+  if (!isRecord(value)) return false;
+
+  return (
+    (value.role === "user" || value.role === "assistant") &&
+    typeof value.content === "string" &&
+    (
+      value.sources === undefined ||
+      (
+        Array.isArray(value.sources) &&
+        value.sources.every(isSource)
+      )
+    )
+  );
+}
+
 export default function SusanAIWidget() {
   const [isOpen, setIsOpen] = useState(false);
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
+  // Load previous conversation from localStorage
+  useEffect(() => {
+    try {
+      const savedMessages = localStorage.getItem(STORAGE_KEY);
+
+      if (savedMessages) {
+        const parsedMessages: unknown = JSON.parse(savedMessages);
+
+        if (Array.isArray(parsedMessages)) {
+          const validMessages = parsedMessages.filter(isChatMessage);
+          setMessages(validMessages);
+        }
+      }
+    } catch {
+      localStorage.removeItem(STORAGE_KEY);
+    } finally {
+      setHistoryLoaded(true);
+    }
+  }, []);
+
+  // Save conversation whenever messages change
+  useEffect(() => {
+    if (!historyLoaded) return;
+
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify(messages)
+      );
+    } catch (error) {
+      console.error("Unable to save chat history:", error);
+    }
+  }, [messages, historyLoaded]);
+
+  // Automatically scroll to the latest message
   useEffect(() => {
     if (isOpen) {
       messagesEndRef.current?.scrollIntoView({
@@ -53,6 +122,7 @@ export default function SusanAIWidget() {
     }
   }, [messages, loading, isOpen]);
 
+  // Close chatbot using Escape key
   useEffect(() => {
     function handleEscape(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -67,10 +137,11 @@ export default function SusanAIWidget() {
     };
   }, []);
 
+  // Send a message to the FastAPI backend
   async function sendMessage(value: string) {
     const userQuestion = value.trim();
 
-    if (!userQuestion || loading) return;
+    if (!userQuestion || loading || !historyLoaded) return;
 
     setQuestion("");
 
@@ -92,6 +163,10 @@ export default function SusanAIWidget() {
         },
         body: JSON.stringify({
           question: userQuestion,
+          history: messages.slice(-6).map(({ role, content }) => ({
+            role,
+            content,
+          })),
         }),
       });
 
@@ -99,7 +174,9 @@ export default function SusanAIWidget() {
         await response.json();
 
       if (!response.ok) {
-        throw new Error(data.detail || "Unable to process your question.");
+        throw new Error(
+          data.detail || "Unable to process your question."
+        );
       }
 
       setMessages((current) => [
@@ -128,9 +205,18 @@ export default function SusanAIWidget() {
     }
   }
 
+  // Handle chat form submission
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void sendMessage(question);
+  }
+
+  // Clear the current conversation
+  function clearConversation() {
+    if (loading) return;
+
+    setMessages([]);
+    setQuestion("");
   }
 
   return (
@@ -168,14 +254,30 @@ export default function SusanAIWidget() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              aria-label="Close Susan AI"
-              className="rounded-lg p-2 text-gray-400 transition hover:bg-white/10 hover:text-white"
-            >
-              <X size={20} />
-            </button>
+            {/* Clear and Close Buttons */}
+            <div className="flex items-center gap-1">
+
+              <button
+                type="button"
+                onClick={clearConversation}
+                disabled={messages.length === 0 || loading}
+                aria-label="Clear conversation"
+                title="Clear conversation"
+                className="rounded-lg p-2 text-gray-400 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                <Trash2 size={18} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                aria-label="Close Susan AI"
+                className="rounded-lg p-2 text-gray-400 transition hover:bg-white/10 hover:text-white"
+              >
+                <X size={20} />
+              </button>
+
+            </div>
           </div>
 
           {/* Messages */}
@@ -203,7 +305,7 @@ export default function SusanAIWidget() {
                     <button
                       key={item}
                       type="button"
-                      disabled={loading}
+                      disabled={loading || !historyLoaded}
                       onClick={() => void sendMessage(item)}
                       className="w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-left text-sm text-gray-300 transition hover:border-white/30 hover:bg-white/[0.08]"
                     >
@@ -211,6 +313,7 @@ export default function SusanAIWidget() {
                     </button>
                   ))}
                 </div>
+
               </div>
             )}
 
@@ -225,6 +328,7 @@ export default function SusanAIWidget() {
               >
                 <div className="max-w-[90%]">
 
+                  {/* Message Content */}
                   <div
                     className={`rounded-2xl px-4 py-3 text-sm leading-6 ${
                       message.role === "user"
@@ -305,6 +409,7 @@ export default function SusanAIWidget() {
                     )}
                   </div>
 
+                  {/* Source References */}
                   {message.role === "assistant" &&
                     message.sources &&
                     message.sources.length > 0 && (
@@ -325,10 +430,12 @@ export default function SusanAIWidget() {
                         </div>
                       </div>
                     )}
+
                 </div>
               </div>
             ))}
 
+            {/* Loading Indicator */}
             {loading && (
               <div className="flex items-center gap-2 text-sm text-gray-400">
                 <LoaderCircle size={16} className="animate-spin" />
@@ -352,22 +459,24 @@ export default function SusanAIWidget() {
                 onChange={(event) => setQuestion(event.target.value)}
                 placeholder="Ask about Susan..."
                 maxLength={1000}
-                disabled={loading}
+                disabled={loading || !historyLoaded}
                 className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-white outline-none placeholder:text-gray-500 disabled:opacity-50"
               />
 
               <button
                 type="submit"
-                disabled={!question.trim() || loading}
+                disabled={!question.trim() || loading || !historyLoaded}
                 aria-label="Send message"
                 className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-black transition hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Send size={17} />
               </button>
+
             </div>
 
             <p className="mt-3 text-center text-[10px] text-gray-500">
-              Powered by Susan's personal knowledge base
+              Powered by Susan's personal knowledge base.
+              Chat history is saved in this browser.
             </p>
           </form>
         </div>
