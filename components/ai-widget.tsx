@@ -9,6 +9,8 @@ import {
   LoaderCircle,
 } from "lucide-react";
 
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 type Source = {
   file: string;
   section: string;
@@ -224,13 +226,83 @@ export default function SusanAIWidget() {
                 <div className="max-w-[90%]">
 
                   <div
-                    className={`whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-6 ${
+                    className={`rounded-2xl px-4 py-3 text-sm leading-6 ${
                       message.role === "user"
-                        ? "bg-white text-black"
+                        ? "whitespace-pre-wrap bg-white text-black"
                         : "bg-white/[0.08] text-gray-200"
                     }`}
                   >
-                    {message.content}
+                    {message.role === "assistant" ? (
+                      <div
+                        className="
+                          max-w-full overflow-x-auto
+                          [&_p]:mb-3
+                          [&_p:last-child]:mb-0
+                          [&_h1]:mb-2
+                          [&_h1]:mt-4
+                          [&_h1]:text-lg
+                          [&_h1]:font-semibold
+                          [&_h2]:mb-2
+                          [&_h2]:mt-3
+                          [&_h2]:text-base
+                          [&_h2]:font-semibold
+                          [&_h3]:mb-2
+                          [&_h3]:mt-3
+                          [&_h3]:font-semibold
+                          [&_strong]:font-semibold
+                          [&_strong]:text-white
+                          [&_ul]:my-2
+                          [&_ul]:list-disc
+                          [&_ul]:pl-5
+                          [&_ol]:my-2
+                          [&_ol]:list-decimal
+                          [&_ol]:pl-5
+                          [&_li]:my-1
+                          [&_a]:text-blue-300
+                          [&_a]:underline
+                          [&_a]:underline-offset-2
+                          [&_blockquote]:my-3
+                          [&_blockquote]:border-l-2
+                          [&_blockquote]:border-white/30
+                          [&_blockquote]:pl-3
+                          [&_pre]:my-3
+                          [&_pre]:overflow-x-auto
+                          [&_pre]:rounded-lg
+                          [&_pre]:bg-black/40
+                          [&_pre]:p-3
+                          [&_code]:font-mono
+                          [&_code]:text-xs
+                          [&_table]:my-3
+                          [&_table]:w-full
+                          [&_th]:border
+                          [&_th]:border-white/20
+                          [&_th]:p-2
+                          [&_td]:border
+                          [&_td]:border-white/20
+                          [&_td]:p-2
+                        "
+                      >
+                        <Markdown
+                          remarkPlugins={[remarkGfm]}
+                          components={{
+                            a: ({ href, children }) => (
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-blue-300 hover:text-blue-200"
+                              >
+                                {children}
+                              </a>
+                            ),
+                          }}
+                        >
+                          {message.content}
+                        </Markdown>
+                      </div>
+                    ) : (
+                      message.content
+                    )}
                   </div>
 
                   {message.role === "assistant" &&
