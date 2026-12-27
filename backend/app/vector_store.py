@@ -1,122 +1,169 @@
-import json
-from pathlib import Path
+
 import re
-import faiss
-import numpy as np
 
-from app.embedder import embed_query
+from rank_bm25 import BM25Okapi
 
+from app.chunker import chunk_documents
+from app.document_loader import load_documents
 
-
-STORAGE_DIR = Path(__file__).resolve().parent.parent / "storage"
-
-INDEX_PATH = STORAGE_DIR / "faiss_index.bin"
-METADATA_PATH = STORAGE_DIR / "metadata.json"
 
 STOP_WORDS = {
-    "what", "which", "who", "where", "when",
-    "why", "how", "does", "do", "did",
-    "has", "have", "had", "is", "are",
-    "was", "were", "the", "a", "an",
-    "of", "for", "to", "in", "on",
-    "about", "me", "tell", "susan",
-    "he", "his", "her", "and", "with",
-    "used", "use", "worked", "work"
+    "a", "an", "and", "are", "as", "at", "be", "by",
+    "can", "could", "did", "do", "does", "for", "from",
+    "had", "has", "have", "he", "her", "his", "how",
+    "i", "in", "is", "it", "me", "of", "on", "or",
+    "please", "that", "the", "their", "them", "this",
+    "to", "was", "we", "were", "what", "when", "where",
+    "which", "who", "why", "with", "would", "you", "your",
+    "about", "also", "tell", "use", "used", "using",
+    "work", "worked", "susan", "explain", "describe",
+    "show", "list", "give", "share", "provide", "know",
+    "find", "want", "learn"
 }
 
 
-def get_keywords(text):
-    words = set(re.findall(r"[a-z0-9]+", text.lower()))
-    return words - STOP_WORDS
-
-def build_vector_store(chunks, embeddings):
-    if not chunks:
-        raise ValueError("No chunks available to store.")
-
-    if len(chunks) != len(embeddings):
-        raise ValueError("Chunks and embeddings must have equal lengths.")
-
-    embeddings = np.asarray(embeddings, dtype="float32")
-
-    index = faiss.IndexFlatIP(embeddings.shape[1])
-    index.add(embeddings)
-
-    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-
-    faiss.write_index(index, str(INDEX_PATH))
-
-    with open(METADATA_PATH, "w", encoding="utf-8") as file:
-        json.dump(chunks, file, ensure_ascii=False, indent=2)
-
-    return index.ntotal
+bm25_index = None
+document_chunks = []
+tokenized_chunks = []
 
 
-def search_similar_chunks(query, top_k=3,min_score=0.4):
+def normalize_token(word):
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+
+    if (
+        len(word) > 3
+        and word.endswith("s")
+        and not word.endswith(("ss", "us", "is"))
+    ):
+        return word[:-1]
+
+    return word
+
+
+def tokenize(text):
+    words = re.findall(r"[a-z0-9]+", text.lower())
+
+    return [
+        normalize_token(word)
+        for word in words
+        if word not in STOP_WORDS
+    ]
+
+
+def build_vector_store(chunks):
+    global bm25_index, document_chunks, tokenized_chunks
+
+    document_chunks = []
+    tokenized_chunks = []
+
+    for chunk in chunks:
+        content = chunk["content"].strip()
+
+        if not content:
+            continue
+
+        searchable_text = (
+            f"{chunk.get('section', '')} {content}"
+        )
+
+        tokens = tokenize(searchable_text)
+
+        if not tokens:
+            continue
+
+        document_chunks.append(chunk)
+        tokenized_chunks.append(tokens)
+
+    if not tokenized_chunks:
+        raise ValueError("No searchable document chunks found.")
+
+    bm25_index = BM25Okapi(tokenized_chunks)
+
+    return len(document_chunks)
+
+
+def ensure_index_exists():
+    if bm25_index is not None:
+        return
+
+    documents = load_documents()
+    chunks = chunk_documents(documents)
+
+    build_vector_store(chunks)
+
+
+def search_similar_chunks(query, top_k=3, min_score=0.4):
     if not query.strip():
         raise ValueError("Search query cannot be empty.")
 
-    if not INDEX_PATH.exists() or not METADATA_PATH.exists():
-        raise FileNotFoundError("Vector store has not been created yet.")
+    ensure_index_exists()
 
-    index = faiss.read_index(str(INDEX_PATH))
+    query_tokens = list(dict.fromkeys(tokenize(query)))
 
-    with open(METADATA_PATH, "r", encoding="utf-8") as file:
-        metadata = json.load(file)
-
-    if index.ntotal == 0:
+    if not query_tokens:
         return []
 
-    query_embedding = embed_query(query).reshape(1, -1)
+    query_terms = set(query_tokens)
 
-    scores, indices = index.search(
-        query_embedding,
-        index.ntotal
-    )
+    scores = bm25_index.get_scores(query_tokens)
+    max_score = float(max(scores))
 
-    query_keywords = get_keywords(query)
+    if max_score <= 0:
+        return []
 
     project_question = bool(
-        query_keywords.intersection({"project", "projects"})
+        query_terms.intersection({"project"})
     )
 
     skill_question = bool(
-        query_keywords.intersection({
-            "skill", "skills", "frontend", "backend",
-            "technology", "technologies"
+        query_terms.intersection({
+            "skill",
+            "frontend",
+            "backend",
+            "technology",
+            "programming",
+            "language"
         })
     )
 
     results = []
 
-    for similarity, index_id in zip(scores[0], indices[0]):
-        if index_id == -1:
+    for index, raw_score in enumerate(scores):
+        if raw_score <= 0:
             continue
 
-        result = metadata[index_id].copy()
+        chunk_tokens = set(tokenized_chunks[index])
+        matched_terms = query_terms.intersection(chunk_tokens)
 
-        chunk_text = (
-            result.get("section", "") + " " +
-            result["content"]
+        keyword_coverage = (
+            len(matched_terms) / len(query_terms)
         )
 
-        chunk_keywords = get_keywords(chunk_text)
+        # Require stronger keyword matching for longer questions.
+        required_matches = 1 if len(query_terms) <= 2 else 2
 
-        if query_keywords:
-            keyword_score = (
-                len(query_keywords.intersection(chunk_keywords))
-                / len(query_keywords)
-            )
-        else:
-            keyword_score = 0.0
+        if len(matched_terms) < required_matches:
+            continue
+
+        if keyword_coverage < 0.5:
+            continue
+
+        normalized_score = float(raw_score) / max_score
 
         final_score = (
-            0.7 * float(similarity)
-            + 0.3 * keyword_score
+            0.75 * normalized_score
+            + 0.25 * keyword_coverage
         )
 
-        result["similarity"] = float(similarity)
-        result["keyword_score"] = keyword_score
+        if final_score < min_score:
+            continue
+
+        result = document_chunks[index].copy()
+
         result["score"] = final_score
+        result["bm25_score"] = float(raw_score)
+        result["keyword_coverage"] = keyword_coverage
 
         results.append(result)
 
@@ -144,9 +191,4 @@ def search_similar_chunks(query, top_k=3,min_score=0.4):
             reverse=True
         )
 
-    relevant_results = [
-    result for result in results
-    if result["score"] >= min_score
-    ]
-
-    return relevant_results[:top_k]
+    return results[:top_k]

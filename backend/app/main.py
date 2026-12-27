@@ -2,7 +2,6 @@ from contextlib import asynccontextmanager
 
 from app.document_loader import load_documents
 from app.chunker import chunk_documents
-from app.embedder import embed_chunks
 from app.vector_store import (build_vector_store,search_similar_chunks)
 
 from typing import Literal
@@ -27,9 +26,7 @@ async def lifespan(app: FastAPI):
     if not chunks:
         raise RuntimeError("No document chunks were generated.")
 
-    embeddings = embed_chunks(chunks)
-
-    total = build_vector_store(chunks, embeddings)
+    total = build_vector_store(chunks)
 
     print(f"Susan AI knowledge base loaded: {total} vectors")
 
