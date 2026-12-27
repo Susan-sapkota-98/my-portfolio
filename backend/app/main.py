@@ -28,7 +28,7 @@ async def lifespan(app: FastAPI):
 
     total = build_vector_store(chunks)
 
-    print(f"Susan AI knowledge base loaded: {total} vectors")
+    print(f"Susan AI knowledge base loaded: {total} chunks")
 
     yield
 
@@ -46,7 +46,8 @@ app.add_middleware(
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "https://www.susansapkota.com.np",
-        "https://susansapkota.com.np"
+        "https://susansapkota.com.np",
+        "https://my-portfolio-6p7jpf0cr-susan-sapkota-98s-projects.vercel.app"
     ],
     allow_credentials=True,
     allow_methods=["GET", "POST"],
