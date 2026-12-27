@@ -1,19 +1,45 @@
+from contextlib import asynccontextmanager
+
+from app.document_loader import load_documents
+from app.chunker import chunk_documents
+from app.embedder import embed_chunks
+from app.vector_store import (build_vector_store,search_similar_chunks)
+
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-
-from app.vector_store import search_similar_chunks
 from app.answer_generator import (
     generate_answer,
     rewrite_question
 )
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    documents = load_documents()
+
+    if not documents:
+        raise RuntimeError("No knowledge documents found.")
+
+    chunks = chunk_documents(documents)
+
+    if not chunks:
+        raise RuntimeError("No document chunks were generated.")
+
+    embeddings = embed_chunks(chunks)
+
+    total = build_vector_store(chunks, embeddings)
+
+    print(f"Susan AI knowledge base loaded: {total} vectors")
+
+    yield
+
 app = FastAPI(
     title="Susan AI API",
     description="Personal AI assistant for Susan Sapkota's portfolio.",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
 
 
@@ -21,7 +47,9 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:3000",
-        "http://127.0.0.1:3000"
+        "http://127.0.0.1:3000",
+        "https://www.susansapkota.com.np",
+        "https://susansapkota.com.np"
     ],
     allow_credentials=True,
     allow_methods=["GET", "POST"],
