@@ -16,7 +16,7 @@ STOP_WORDS = {
     "to", "was", "we", "were", "what", "when", "where",
     "which", "who", "why", "with", "would", "you", "your",
     "about", "also", "tell", "use", "used", "using",
-    "work", "worked", "susan", "explain", "describe",
+    "work", "worked", "explain", "describe",
     "show", "list", "give", "share", "provide", "know",
     "find", "want", "learn"
 }
