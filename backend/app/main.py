@@ -1,18 +1,21 @@
+
+import re
 from contextlib import asynccontextmanager
-
-from app.document_loader import load_documents
-from app.chunker import chunk_documents
-from app.vector_store import (build_vector_store,search_similar_chunks)
-
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from app.answer_generator import (
-    generate_answer,
-    rewrite_question
+
+from app.document_loader import load_documents
+from app.chunker import chunk_documents
+from app.vector_store import (
+    build_vector_store,
+    search_similar_chunks,
+    get_chunks_by_source
 )
+from app.answer_generator import generate_answer, rewrite_question
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -31,6 +34,7 @@ async def lifespan(app: FastAPI):
     print(f"Susan AI knowledge base loaded: {total} chunks")
 
     yield
+
 
 app = FastAPI(
     title="Susan AI API",
@@ -67,6 +71,7 @@ class ChatRequest(BaseModel):
         max_length=8
     )
 
+
 class Source(BaseModel):
     file: str
     section: str
@@ -75,6 +80,25 @@ class Source(BaseModel):
 class ChatResponse(BaseModel):
     answer: str
     sources: list[Source]
+
+
+def is_broad_project_question(question: str) -> bool:
+    """Identify questions asking about multiple or all projects."""
+
+    question = question.lower()
+
+    patterns = [
+        r"\bprojects\b",
+        r"\bproject portfolio\b",
+        r"\ball\s+projects\b",
+        r"\bevery\s+project\b",
+        r"\bproject list\b",
+    ]
+
+    return any(
+        re.search(pattern, question)
+        for pattern in patterns
+    )
 
 
 @app.get("/health")
@@ -101,17 +125,54 @@ def chat(request: ChatRequest):
     ]
 
     try:
+        # Rewrite follow-up questions using conversation history.
         search_query = rewrite_question(
             question,
             history
         )
 
-        retrieved_chunks = search_similar_chunks(
-            search_query,
-            top_k=3,
-            min_score=0.4
+        # Identify broad questions about all projects.
+        broad_project_question = (
+            is_broad_project_question(question)
+            or is_broad_project_question(search_query)
         )
 
+        # Retrieve all project chunks for broad project questions.
+        if broad_project_question:
+            retrieved_chunks = get_chunks_by_source(
+                "projects.md"
+            )
+
+            # Fall back to BM25 if no project chunks are available.
+            if not retrieved_chunks:
+                retrieved_chunks = search_similar_chunks(
+                    search_query,
+                    top_k=12,
+                    min_score=0.35
+                )
+
+        else:
+            # Use normal BM25 retrieval for other questions.
+            retrieved_chunks = search_similar_chunks(
+                search_query,
+                top_k=3,
+                min_score=0.4
+            )
+
+        # Log retrieval information for debugging.
+        print(f"Question: {question}")
+        print(f"Search query: {search_query}")
+        print(f"Broad project question: {broad_project_question}")
+        print(f"Retrieved chunks: {len(retrieved_chunks)}")
+
+        for chunk in retrieved_chunks:
+            print(
+                f"Source: {chunk['source']} | "
+                f"Section: {chunk.get('section', 'General')} | "
+                f"Score: {chunk.get('score', 0):.3f}"
+            )
+
+        # Generate an answer for BOTH broad and normal questions.
         result = generate_answer(
             question,
             retrieved_chunks,
